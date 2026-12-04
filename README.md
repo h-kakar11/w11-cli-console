@@ -31,6 +31,8 @@ py app.py
 | firewall | `fw` | Windows Firewall: turn a network profile on or off, list the rules, and turn one rule on or off |
 | events | `evt` | Windows event logs: errors, crashes, shutdowns, boots, timelines, export and watch |
 | netmon | `net`, `nm`, `traffic` | Live network monitor: connections, programs and domains, traffic per adapter, kill and block |
+| capture | `cap`, `pcap`, `shark` | Packet capture on the command line (Wireshark's tshark): capture, packets, conversations, DNS, TLS, USB, payload diffs |
+| trace | `tr`, `spy` | Point it at a program: every process it starts, CPU, memory, disk, files, DLLs, connections, its packets, and (with Process Monitor) every file and registry change |
 
 Every name can be shortened as shown, and `ls` can be written as `list`. `rm` can also be written as `remove`, `delete`, `uninstall` or `del`. So `vm list` and `volume ls` do the same thing.
 
@@ -392,6 +394,70 @@ What it can and cannot tell you:
 
 Samples are saved to `%LOCALAPPDATA%\w11-cli-console\net-history.jsonl` once a minute while `net live` runs, and kept for 30 days. The first-seen times are in `net-seen.json` in the same folder.
 
+### Packet capture
+
+`cap` is Wireshark on the command line, built for scripts and agents. It runs Wireshark's `tshark`, so install Wireshark (with Npcap) first, and tick USBPcap in the installer to capture USB devices. Type `cap` to see what this PC can capture with.
+
+```
+cap                         what is installed: tshark, Npcap interfaces, USBPcap, pktmon
+cap ifaces                  interfaces you can capture on, numbered (network, loopback, USB)
+cap start 3 30              capture interface 3 for 30 s (Ctrl+C stops early)
+cap start usb1 20           capture USB root hub 1 (every device on it), for a keyboard or a mouse
+cap start wi-fi --filter "port 53"           a capture filter (BPF), so only DNS is kept
+cap files                   saved captures, numbered oldest first; "last" is the newest
+cap stats last              conversations, protocols, endpoints, DNS names, TLS server names, HTTP requests, USB devices
+cap read last 50            the first 50 packets, one row each (like Wireshark's packet list)
+cap read last --display "tls.handshake"      a display filter (Wireshark's syntax)
+cap packet last 12          packet 12 in full: every layer, then the bytes
+cap payloads last           the data inside each packet, as hex
+cap payloads last --unique  each different payload once, with how often it was sent
+cap payloads last --diff    for each payload size, which bytes stay the same and which change
+cap rm 3                    delete a saved capture (asks first)
+```
+
+`<file>` can be a number from `cap files`, `last`, or a path to any `.pcap` or `.pcapng` file, so captures from Wireshark itself work too. Captures are saved in `%LOCALAPPDATA%\w11-cli-console\captures`. Every reading command takes `--json`.
+
+`cap payloads --diff` is for working out an unknown protocol: send the same command several times with one setting changed (a colour, a key) and the bytes marked `??` are where that setting lives.
+
+Npcap normally lets ordinary users capture. If it was installed with "Restrict Npcap driver's access to Administrators only", or for USBPcap, run the terminal as administrator. Without Wireshark, `cap start` uses `pktmon`, which is part of Windows and needs an administrator terminal; it captures every adapter and saves a `.pcapng` that Wireshark can open. Reading it here still needs tshark.
+
+### Trace a program
+
+`tr` watches one program and everything it starts, then saves a report. Point it at a running program by name or process id, or start one with `tr run`.
+
+```
+tr discord 30               watch every Discord process for 30 s (no time: until it ends or Ctrl+C)
+tr 4120 10                  watch process 4120 for 10 s
+tr run notepad.exe          start Notepad and watch it from its first moment
+tr run "C:\Tools\app.exe" --config x.ini     the program's own arguments come after its path
+tr run app.exe -- --deep    put -- before program arguments that look like tr's options
+tr discord 30 --pcap        also capture its packets (needs Wireshark)
+tr run app.exe --deep       every file and registry operation, through Process Monitor (administrator)
+tr ls                       saved traces, numbered oldest first; "last" is the newest
+tr show last                a saved trace again
+tr show last network        one section: processes, files, modules, network, packets, deep, findings
+tr rm 2                     delete a saved trace and its capture (asks first)
+```
+
+While it runs, each new process, connection, listening port, open file and DLL is printed as it appears, with a status line every 5 seconds. At the end it shows:
+
+- **Processes**: the program and every process it started, with command lines, CPU (as a share of the whole PC), peak memory, bytes read and written, and who signed each one.
+- **Who it talked to**: each remote address with its name (from Windows' DNS cache, the capture, or a reverse lookup), ports and which process used it. Also the ports it listens on, and whether other devices can reach them.
+- **Packets** (with `--pcap`): its conversations, TLS server names and any unencrypted HTTP requests. The capture is saved next to the report, so `cap stats <path>` and Wireshark can open it.
+- **Files and DLLs**: files it held open, and the DLLs it loaded from outside Windows, with their signatures.
+- **Deep** (with `--deep`): files it created, wrote, deleted or renamed, files and registry values it looked for but did not find, registry changes, processes it started (even ones that lasted a moment) and bytes per remote address.
+- **Findings**: things worth a second look, such as a program or DLL running from a temporary folder, an unsigned DLL, a port open to other devices, an address with no name, unencrypted HTTP, or a write to a Run key (which starts a program at sign-in).
+
+What it can and cannot see:
+
+- Without `--deep`, it looks at the program every 0.5 s (`--every` changes this) and at its connections every 0.1 s. A process, file or connection that comes and goes between two looks is missed. `--deep` does not miss them.
+- `--pcap` captures the whole interface while the trace runs, keeps only the packets on the ports the program used, and deletes the rest. DNS lookups are made by Windows' DNS service, not by the program, so their answers are taken from the whole capture to name its addresses, and are not kept as its packets.
+- `--deep` needs [Process Monitor](https://learn.microsoft.com/sysinternals/downloads/procmon) (`Procmon64.exe` on PATH or in `C:\Sysinternals`) and an administrator terminal. Process Monitor records the whole PC, so a deep trace is limited to 10 minutes. Its log is deleted after it is read.
+- With `--json`, or when nobody is at the terminal, a trace with no time runs for 30 s, since nobody can press Ctrl+C.
+- `--kill` ends what `tr run` started when the trace ends, and asks first (`--yes` answers it).
+
+Reports are saved as JSON in `%LOCALAPPDATA%\w11-cli-console\traces`. `tr show <id> --json` gives the whole report, and `tr show <id> deep --json` gives one section.
+
 ## Adding a setting
 
 Create a `.py` file in this folder. `app.py` loads it automatically. It needs:
@@ -416,7 +482,7 @@ def run(args):             # args = words after the name
 - `_net.py`: code shared by the wifi and ethernet pages (adapter details, IP, DNS, sharing, features, 802.1X)
 - `intro.txt`: the banner shown when the console starts
 - `settings.py`: the `settings` list, which shows every setting
-- `brightness.py`, `volume.py`, `startup.py`, `apps.py`, `process.py`, `wifi.py`, `ethernet.py`, `hotspot.py`, `location.py`, `regedit.py`, `services.py`, `device.py`, `events.py`, `hardware.py`, `system.py`, `netmon.py`, `firewall.py`: settings
+- `brightness.py`, `volume.py`, `startup.py`, `apps.py`, `process.py`, `wifi.py`, `ethernet.py`, `hotspot.py`, `location.py`, `regedit.py`, `services.py`, `device.py`, `events.py`, `hardware.py`, `system.py`, `netmon.py`, `firewall.py`, `capture.py`, `trace.py`: settings
 - `_probe.py`: code shared by hardware and system (one PowerShell call per group of readings, the processor API, power status, tables)
 - `fashion.txt`: the pattern every new page follows, and what each setting is for
 - `brightness.ahk`: the older AutoHotkey version of brightness
