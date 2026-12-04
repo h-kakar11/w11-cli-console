@@ -42,7 +42,8 @@ _probe.py        Shared reading code for hardware and system: one PowerShell cal
                  readings (probe, sample), the processor API, power status, powercfg, and table/emit.
 settings.py      The "settings" list. It reads every page itself, so never edit it to add one.
 volume.py, brightness.py, startup.py, apps.py, process.py, wifi.py, ethernet.py, hotspot.py,
-location.py, regedit.py, services.py, device.py, events.py, hardware.py, system.py, netmon.py, firewall.py
+location.py, regedit.py, services.py, device.py, events.py, hardware.py, system.py, netmon.py, firewall.py,
+capture.py, trace.py
                  The pages.
 batch.py (cs), rollback.py (rb, undo), catalog.py (cat)
                  Pages with no setting of their own: they run, undo and describe the changes other pages declare.
@@ -72,6 +73,9 @@ Which file to copy:
 - read-only views of a Windows service: sc queryex, registry for config .. services.py (the read-only section)
 - changes that preview, save the old value, read back and undo (the change engine) .. regedit.py (reg ...) first,
   then services.py, startup.py, volume.py. Copy the OPERATIONS block and the _SELF/_change pair.
+- an outside tool's command line (tshark), its fields read as rows, saved files numbered with 'last' .. capture.py
+- watching processes over time with psutil (a main loop and a faster thread), a saved JSON report with
+  sections, an optional admin-only deep mode through an outside tool (Process Monitor) .. trace.py
 
 LESSONS FROM hardware.py AND system.py
 - Readings that Windows gives ordinary users blank (SMART, BitLocker, TPM, thermal, failure prediction)
@@ -504,6 +508,30 @@ OPEN ISSUES (things a future prompt may be about)
 - events: the pattern commands (correlate, frequency, baseline) read up to 5000 events, so a busy
   PC is counted from the newest events only; the output says when that happens.
 
+- capture: the Windows side is not run yet. Written in a Linux container where tshark 4.2.2 is real: cap, ifaces,
+  start (loopback), files, read, packet (text and JSON), stats, payloads (plain, --unique, --diff), rm (answered n),
+  bad filters (exit 2) and filter_ports were run against real captures. Check on Windows: that tshark -D names Npcap
+  adapters "\Device\NPF_{GUID} (Wi-Fi)" (the kind and the 'in use now' match depend on it); USBPcap interfaces
+  (\\.\USBPcap1) through tshark, and whether they need administrator rights; stop_capture's Ctrl+Break (tshark
+  must close the file properly: open the capture in Wireshark afterwards); pktmon start/stop/etl2pcap as administrator;
+  the default interface pick (psutil adapter names against tshark's labels).
+- capture: Wireshark 4.2 renamed the column fields (_ws.col.Info became _ws.col.info). _fields tries the lower-case
+  names first and switches once if tshark says they are not valid. Set syntax in display filters also changed
+  ('in {1 2}' against 'in {1, 2}'), so filter_ports writes 'tcp.port == 1 or ...' instead.
+- trace: not run on Windows. Run on Linux with real psutil (processes, children of a launcher that exits, open files,
+  memory maps, connections, listening sockets, --pcap on loopback, --json, ls/show/rm), with PowerShell faked for
+  signatures, and with Process Monitor faked (a script that writes a CSV) for --deep. Check on Windows: open_files
+  and memory_maps for other users' and protected processes (expect access denied: they are skipped); num_handles;
+  how long one look takes on a program with hundreds of processes (Chrome); Process Monitor's /BackingFile,
+  /WaitForIdle, /Terminate and /OpenLog ... /SaveAs on a real PC, and its CSV columns and Detail text
+  ("OpenResult: Created", "Delete: True", "Parent PID:", "Length: 1,024"); that /Terminate also works when an
+  ordinary Process Monitor window is open (it would stop that one too).
+- trace: connections are read every 0.1 s, so very short connections (a few milliseconds, common on loopback) are
+  missed, and so are their packets with --pcap, because the ports come from the connections seen. --deep sees them.
+  A future improvement: take the ports from Process Monitor's TCP/UDP rows when --deep and --pcap are used together.
+- trace: a name matches every process with that name; the roots are the ones whose parent is not also a match.
+  A program that runs as a service (svchost) is shared with other services; trace the pid instead.
+
 - Not yet verified from an administrator terminal: changing IP and DNS, connection sharing, features
   on/off/install/uninstall, metered Ethernet, Ethernet 802.1X, and lc on/off. Wi-Fi 802.1X changes
   also need a work or school network to test against. The 802.1X method templates (PEAP,
@@ -542,6 +570,10 @@ setting is most often used for. New pages follow the same order: the most common
 risky one last with its warning, and a TIP that heads off the first thing that goes wrong.
 
 firewall (fw): Windows Firewall. fw shows each profile and the networks this PC is on, fw rules lists the rules with filters, and fw rule <id> explains one. Turning a profile off asks first and warns about public networks, and turning off a profile also stops the net block rules. Rules are changed on and off, not deleted.
+
+capture (cap, pcap, shark): Wireshark for people and agents who work in a terminal. cap alone says what can capture here (tshark, Npcap, USBPcap, pktmon) and what to type next. The everyday path is cap ifaces, cap start <id> <seconds>, then cap stats last, which answers "who talked to whom" with names (DNS answers, TLS server names, HTTP hosts) rather than bare addresses. cap read and cap packet are Wireshark's packet list and packet details. cap payloads --diff is for reverse-engineering a protocol (the NZXT keyboard work is the example): it lines up payloads of the same size and marks the bytes that change. Files are numbered with 'last' as the newest, and any .pcapng path works too. cap rm is the only change, and it asks first.
+
+trace (tr, spy): "what does this program do?" in one command. Point it at a running program (by name or pid) or start one with tr run, and it watches the program and everything it starts: processes and command lines, CPU, memory, disk bytes, files, DLLs, connections with names, and listening ports, printed as they appear. --pcap adds its packets (only its ports are kept); --deep adds every file and registry operation through Process Monitor (administrator). The report is saved, tr show re-reads it by section, and the findings section says in plain words what deserves a second look. The page says clearly what a sampled watch can miss, and that --deep is the way to miss nothing.
 
 netmon (net, nm, traffic): What is on the network right now, and what is responsible for it. The overview answers "is anything unusual?" in one screen; "net live" keeps it updating; "net <id>" explains one connection and offers the two actions that change something (kill the program, block the address), each asking first. Shows connections, programs, domains and bytes per adapter. It does not promise bytes per program, because Windows does not give them to ordinary users.
 
